@@ -303,6 +303,127 @@ def api_setup():
     return jsonify({"ok": True})
 
 
+# ---------------- 答题通道（CodeBuddy CLI） ----------------
+
+def _cli_from_config():
+    cfg = read_config()
+    if cfg.has_section("tiku"):
+        val = (cfg["tiku"].get("workbuddy_cli") or "").strip()
+        if val and os.path.exists(val):
+            return val
+    return ""
+
+
+def _find_cli():
+    """按「配置里写的 → PATH → 常见安装目录」的顺序找 codebuddy。"""
+    from shutil import which
+    hit = _cli_from_config()
+    if hit:
+        return hit
+    for name in ("codebuddy", "codebuddy.cmd", "codebuddy.exe"):
+        found = which(name)
+        if found:
+            return found
+    roots = [
+        os.path.expanduser(os.path.join("~", "AppData", "Local", "Programs")),
+        os.path.expanduser(os.path.join("~", "AppData", "Roaming", "npm")),
+        r"C:\Program Files",
+        r"C:\Program Files (x86)",
+    ]
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        depth_base = root.count(os.sep)
+        for dirpath, dirnames, filenames in os.walk(root):
+            if dirpath.count(os.sep) - depth_base > 4:
+                dirnames[:] = []
+                continue
+            for fn in filenames:
+                if fn.lower() in ("codebuddy", "codebuddy.cmd", "codebuddy.exe"):
+                    return os.path.join(dirpath, fn)
+    return ""
+
+
+def _looks_logged_in():
+    """只能给个大概判断：CLI 的凭据目录在不在。不确定返回 None，不瞎猜。"""
+    home = os.path.expanduser("~")
+    for rel in (".codebuddy", ".codebuddy/config.json", ".codebuddy/auth.json",
+                os.path.join("AppData", "Roaming", "codebuddy"),
+                os.path.join("AppData", "Local", "codebuddy")):
+        if os.path.exists(os.path.join(home, rel)):
+            return True
+    return None
+
+
+@app.route("/api/answer/status")
+def api_answer_status():
+    cfg = read_config()
+    provider = (cfg["tiku"].get("provider", "") if cfg.has_section("tiku") else "").strip()
+    cli = _find_cli()
+    return jsonify({
+        "found": bool(cli),
+        "path": cli or "",
+        "enabled": "workbuddy" in provider.lower(),
+        "provider": provider,
+        "logged_in": _looks_logged_in(),
+    })
+
+
+@app.route("/api/answer/save", methods=["POST"])
+def api_answer_save():
+    body = request.get_json(silent=True) or {}
+    path = (body.get("path") or "").strip().strip('"')
+    enable = bool(body.get("enable"))
+
+    if enable:
+        if not path:
+            path = _find_cli()
+        if not path:
+            return jsonify({"ok": False, "msg": "没找到 codebuddy，请手动填路径，或选择「跳过」"})
+        if not os.path.exists(path):
+            return jsonify({"ok": False, "msg": "这个路径不存在：%s" % path})
+
+    cfg = read_config()
+    if not cfg.has_section("tiku"):
+        cfg.add_section("tiku")
+
+    if enable:
+        cfg["tiku"]["workbuddy_cli"] = path
+        provider = (cfg["tiku"].get("provider") or "").strip()
+        # 模板里的 TikuYanxi 是占位值（要买 key），不算用户的选择，直接换掉
+        parts = [] if provider in ("", "TikuYanxi") else [
+            x.strip() for x in provider.split(",") if x.strip()]
+        if "WorkBuddy" not in parts:
+            parts.append("WorkBuddy")
+        if "TikuLocal" not in parts:
+            parts.insert(0, "TikuLocal")
+        cfg["tiku"]["provider"] = ",".join(parts)
+    else:
+        cfg["tiku"]["provider"] = "TikuLocal"
+
+    with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
+        cfg.write(fh)
+    return jsonify({"ok": True, "enabled": enable, "path": path})
+
+
+@app.route("/api/answer/login", methods=["POST"])
+def api_answer_login():
+    """弹一个命令行窗口，让用户自己完成 CLI 登录（登录要开浏览器，替不了）。"""
+    cli = _find_cli()
+    if not cli:
+        return jsonify({"ok": False, "msg": "先检测或填写 CLI 路径"})
+    try:
+        if os.name == "nt":
+            subprocess.Popen(
+                'start "CodeBuddy 登录" ' + os.environ.get("COMSPEC", "cmd.exe") + ' /k ""' + cli + '" login"',
+                shell=True)
+        else:
+            subprocess.Popen([cli, "login"])
+        return jsonify({"ok": True})
+    except Exception as exc:
+        return jsonify({"ok": False, "msg": str(exc)[:120]})
+
+
 @app.route("/api/setup/status")
 def api_setup_status():
     with LOCK:
@@ -477,7 +598,7 @@ label.f{display:block;font-size:12.5px;color:var(--muted);letter-spacing:1px;mar
 .pick input{width:16px;height:16px;accent-color:var(--navy)}
 .hint{font-size:12px;color:var(--muted);line-height:1.7;margin-top:10px}
 .err{color:#a33;font-size:12.5px;margin-top:10px}
-.center{max-width:460px;margin:50px auto}
+.center{max-width:560px;margin:50px auto}
 .tabs{display:flex;gap:0;margin:0 0 18px;border-bottom:1px solid var(--line)}
 .tab{background:none;border:none;border-bottom:2px solid transparent;padding:8px 16px;
   color:var(--muted);cursor:pointer;font-size:13px;letter-spacing:1px;margin-bottom:-1px}
@@ -614,9 +735,58 @@ SETUP_PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   <div class="chap" id="prog">准备中…</div>
   <div class="bar"><i id="pbar" style="width:0%"></i></div>
 </div>
+<div class="card" id="stepAns" style="margin-top:18px">
+  <h2>答题通道（可选）</h2>
+  <div class="hint" style="margin-top:0">
+    装了 CodeBuddy CLI 才能自动做章节测验。<b>没有也能只刷视频</b>，不影响主流程。
+  </div>
+  <div id="ansState" class="hint" style="color:#1e3a5f">检测中…</div>
+  <label class="f">CLI 路径</label>
+  <input id="ansPath" placeholder="留空则自动检测，例如 D:\...\node_modules\...\bin\codebuddy">
+  <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+    <button onclick="ansDetect()">重新检测</button>
+    <button onclick="ansLogin()">打开登录窗口</button>
+    <button class="primary" onclick="ansSave(true)">保存并启用</button>
+    <button onclick="ansSave(false)">跳过，只刷视频</button>
+  </div>
+  <div class="err" id="ansMsg"></div>
+</div>
 </div></div>
 <script>
 let courses = [];
+async function ansStatus(){
+  try{
+    const s = await (await fetch('/api/answer/status')).json();
+    if(s.path) document.getElementById('ansPath').value = s.path;
+    let t = s.found ? '已检测到 CodeBuddy CLI' : '未检测到 CodeBuddy CLI';
+    if(s.found && s.logged_in === true) t += ' · 有登录凭据';
+    if(s.found && s.logged_in === false) t += ' · 还没登录';
+    t += s.enabled ? ' · 答题已启用' : ' · 答题未启用（只刷视频）';
+    document.getElementById('ansState').textContent = t;
+  }catch(e){}
+}
+async function ansDetect(){
+  document.getElementById('ansMsg').textContent = '检测中…';
+  await ansStatus();
+  const found = document.getElementById('ansState').textContent.indexOf('已检测到') === 0;
+  document.getElementById('ansMsg').textContent = found ? '' : '没找到，请手动填路径';
+}
+async function ansLogin(){
+  const r = await (await fetch('/api/answer/login',{method:'POST'})).json();
+  document.getElementById('ansMsg').textContent = r.ok
+    ? '已弹出命令行窗口，在里面完成登录，然后关掉它，回到这里点「保存并启用」'
+    : (r.msg || '打开失败');
+}
+async function ansSave(enable){
+  const path = document.getElementById('ansPath').value.trim();
+  const r = await (await fetch('/api/answer/save',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({path:path, enable:enable})})).json();
+  document.getElementById('ansMsg').textContent = r.ok
+    ? (enable ? '已启用答题，可以去做测验了' : '已设为只刷视频')
+    : (r.msg || '保存失败');
+  if(r.ok) ansStatus();
+}
+ansStatus();
 function tab(which){
   const pwd = which==='pwd';
   document.getElementById('panePwd').style.display = pwd?'block':'none';
