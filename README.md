@@ -2,9 +2,9 @@
 
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Version](https://img.shields.io/badge/version-1.1.4-green)
+![Version](https://img.shields.io/badge/version-1.1.5-green)
 
-`v1.1.4 · 2026-12-05`
+`v1.1.5 · 2026-12-05`
 
 **Flow for course** — 超星学习通课程自动化：真播视频、自动答题、断点续跑，带一个能看清进度和剩余时间的控制台。
 
@@ -69,6 +69,10 @@
 
 答题通道可选。默认支持本机 **CodeBuddy CLI** 的限免模型：
 每次请求校验回执里 `credit == 0`，不产生费用；未配置 CLI 时会自动跳过测验，只刷视频。
+
+> **公开版注意**：完整的免费答题还需要两个回调组件（worker 脚本 + 独立的 Python 解释器），
+> **本仓库不包含这两个文件**。只装 CLI 时，引导页会明确显示「缺组件」，测验自动跳过，
+> 不会发起任何请求、不会扣积分。刷视频不受影响。
 
 也可以用别的题库（言溪、GO题、OpenAI 兼容接口等），改 `config.ini` 的 `provider` 即可。
 

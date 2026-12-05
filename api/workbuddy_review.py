@@ -12,7 +12,7 @@ from api.logger import logger
 import time
 
 
-MODEL = "hy4flash-free"
+MODEL = "hy4flash-free"  # 默认值；_setting 定义后会按配置覆盖
 MODEL_IDS = {MODEL, "hy4-flash-free", "hy4-flash"}
 CREDIT_FIELDS = {"credit", "credits", "creditCost", "creditsCost"}
 MODEL_FIELDS = {"requestModelId", "responseModelId", "model"}
@@ -36,6 +36,9 @@ def _setting(key, default=""):
     return os.environ.get(key.upper(), default).strip()
 
 
+MODEL = _setting("workbuddy_model") or MODEL
+
+
 NODE = Path(_setting("node_path") or str(Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs" / "node.exe"))
 _cli_path = _setting("workbuddy_cli")
 if not _cli_path:
@@ -48,14 +51,43 @@ _py_path = _setting("workbuddy_python")
 PYTHON = Path(_py_path) if _py_path else None
 
 
+def refresh():
+    """重读配置里的四个路径。用户在页面上改完不用重启进程。"""
+    global CLI, WORKER, PYTHON, NODE
+    cli = _setting("workbuddy_cli")
+    if not cli:
+        import shutil
+        cli = shutil.which("codebuddy") or ""
+    CLI = Path(cli) if cli else None
+    node = _setting("node_path") or str(
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs" / "node.exe")
+    NODE = Path(node)
+    worker = _setting("workbuddy_worker")
+    WORKER = Path(worker) if worker else None
+    py = _setting("workbuddy_python")
+    PYTHON = Path(py) if py else None
+
+
+def missing_parts():
+    """返回还缺哪些组件，供页面显示真实状态。"""
+    refresh()
+    lack = []
+    if not CLI or not CLI.exists():
+        lack.append("workbuddy_cli（codebuddy 可执行文件）")
+    if not NODE.exists():
+        lack.append("node.exe")
+    if not WORKER or not WORKER.exists():
+        lack.append("workbuddy_worker（免费通道回调脚本，公开版不含）")
+    if not PYTHON or not PYTHON.exists():
+        lack.append("workbuddy_python（运行上面脚本的 Python）")
+    return lack
+
+
 def available():
     """答题后端可用性。不可用时主流程跳过测验，不要崩。"""
-    if not CLI:
-        return False, "未配置 workbuddy_cli（config.ini 的 [tiku] 段），跳过测验"
-    if not CLI.exists():
-        return False, "workbuddy_cli 指向的文件不存在：%s" % CLI
-    if not NODE.exists():
-        return False, "未找到 node.exe：%s" % NODE
+    lack = missing_parts()
+    if lack:
+        return False, "WorkBuddy 答题通道缺组件：" + "、".join(lack) + "，已跳过测验"
     return True, ""
 LOCK = threading.Lock()
 # 并发实测不稳定：两题同时起 CLI 时偶发回执丢失（同一账号并发被拒）。

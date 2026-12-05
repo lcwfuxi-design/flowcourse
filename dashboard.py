@@ -345,13 +345,25 @@ def _find_cli():
 
 
 def _looks_logged_in():
-    """只能给个大概判断：CLI 的凭据目录在不在。不确定返回 None，不瞎猜。"""
+    """只能给个大概判断，且**空目录不算**。
+
+    之前只要 ~/.codebuddy 这个目录存在就报"有登录凭据"，误报很严重
+    （装完 CLI 还没登录也会建这个目录）。现在要求里面有 .json 之类的凭证文件，
+    否则返回 None 表示"看不出来"，不假装知道。
+    """
     home = os.path.expanduser("~")
-    for rel in (".codebuddy", ".codebuddy/config.json", ".codebuddy/auth.json",
-                os.path.join("AppData", "Roaming", "codebuddy"),
-                os.path.join("AppData", "Local", "codebuddy")):
-        if os.path.exists(os.path.join(home, rel)):
-            return True
+    bases = [os.path.join(home, ".codebuddy"),
+             os.path.join(home, "AppData", "Roaming", "codebuddy"),
+             os.path.join(home, "AppData", "Local", "codebuddy")]
+    for base in bases:
+        if not os.path.isdir(base):
+            continue
+        try:
+            for fn in os.listdir(base):
+                if fn.lower().endswith((".json", ".yaml", ".yml", ".db", ".sqlite")):
+                    return True
+        except OSError:
+            continue
     return None
 
 
@@ -360,12 +372,19 @@ def api_answer_status():
     cfg = read_config()
     provider = (cfg["tiku"].get("provider", "") if cfg.has_section("tiku") else "").strip()
     cli = _find_cli()
+    from api import workbuddy_review
+    lack = workbuddy_review.missing_parts()
+    ready, why = workbuddy_review.available()
     return jsonify({
         "found": bool(cli),
         "path": cli or "",
         "enabled": "workbuddy" in provider.lower(),
         "provider": provider,
         "logged_in": _looks_logged_in(),
+        "ready": ready,
+        "missing": lack,
+        "message": why,
+        "model": workbuddy_review.MODEL,
     })
 
 
@@ -403,13 +422,35 @@ def api_answer_save():
 
     with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
         cfg.write(fh)
-    return jsonify({"ok": True, "enabled": enable, "path": path})
+
+    from api import workbuddy_review
+    workbuddy_review.refresh()
+    lack = workbuddy_review.missing_parts()
+    ready, why = workbuddy_review.available()
+
+    if enable and not ready:
+        return jsonify({
+            "ok": True,
+            "enabled": False,
+            "saved": True,
+            "ready": False,
+            "missing": lack,
+            "msg": "配置已保存，但答题仍不可用，缺：" + "、".join(lack),
+        })
+
+    return jsonify({"ok": True, "enabled": enable, "saved": True,
+                    "ready": ready, "missing": lack, "path": path})
 
 
 @app.route("/api/answer/login", methods=["POST"])
 def api_answer_login():
     """弹一个命令行窗口，让用户自己完成 CLI 登录（登录要开浏览器，替不了）。"""
-    cli = _find_cli()
+    body = request.get_json(silent=True) or {}
+    cli = (body.get("path") or "").strip().strip('"')
+    if cli and not os.path.exists(cli):
+        return jsonify({"ok": False, "msg": "这个路径不存在：%s" % cli})
+    if not cli:
+        cli = _find_cli()
     if not cli:
         return jsonify({"ok": False, "msg": "先检测或填写 CLI 路径"})
     try:
@@ -740,6 +781,10 @@ SETUP_PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   <div class="hint" style="margin-top:0">
     装了 CodeBuddy CLI 才能自动做章节测验。<b>没有也能只刷视频</b>，不影响主流程。
   </div>
+  <div class="hint" style="color:#8a8676">
+    免费通道还需要两个回调组件（worker 与独立的 Python），<b>公开版不带</b>；
+    只有 CLI 时，答题会显示「缺组件」并自动跳过，不会扣积分。
+  </div>
   <div id="ansState" class="hint" style="color:#1e3a5f">检测中…</div>
   <label class="f">CLI 路径</label>
   <input id="ansPath" placeholder="留空则自动检测，例如 D:\...\node_modules\...\bin\codebuddy">
@@ -758,11 +803,21 @@ async function ansStatus(){
   try{
     const s = await (await fetch('/api/answer/status')).json();
     if(s.path) document.getElementById('ansPath').value = s.path;
-    let t = s.found ? '已检测到 CodeBuddy CLI' : '未检测到 CodeBuddy CLI';
+    let t;
+    if(!s.found){
+      t = '未检测到 CodeBuddy CLI';
+    } else if(!s.ready){
+      t = '已检测到 CLI，但答题缺组件：' + (s.missing || []).join('、');
+    } else if(s.enabled){
+      t = '答题通道可用 · 模型 ' + (s.model || '') + ' · 已启用';
+    } else {
+      t = '已检测到 CLI，组件齐全，但尚未启用';
+    }
     if(s.found && s.logged_in === true) t += ' · 有登录凭据';
-    if(s.found && s.logged_in === false) t += ' · 还没登录';
-    t += s.enabled ? ' · 答题已启用' : ' · 答题未启用（只刷视频）';
-    document.getElementById('ansState').textContent = t;
+    if(s.found && s.logged_in === null) t += ' · 登录状态未知';
+    const el = document.getElementById('ansState');
+    el.textContent = t;
+    el.style.color = (s.ready && s.enabled) ? '#1f7a4d' : '#8a3324';
   }catch(e){}
 }
 async function ansDetect(){
@@ -772,7 +827,9 @@ async function ansDetect(){
   document.getElementById('ansMsg').textContent = found ? '' : '没找到，请手动填路径';
 }
 async function ansLogin(){
-  const r = await (await fetch('/api/answer/login',{method:'POST'})).json();
+  const path = document.getElementById('ansPath').value.trim();
+  const r = await (await fetch('/api/answer/login',{method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:path})})).json();
   document.getElementById('ansMsg').textContent = r.ok
     ? '已弹出命令行窗口，在里面完成登录，然后关掉它，回到这里点「保存并启用」'
     : (r.msg || '打开失败');
@@ -781,9 +838,13 @@ async function ansSave(enable){
   const path = document.getElementById('ansPath').value.trim();
   const r = await (await fetch('/api/answer/save',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({path:path, enable:enable})})).json();
-  document.getElementById('ansMsg').textContent = r.ok
-    ? (enable ? '已启用答题，可以去做测验了' : '已设为只刷视频')
-    : (r.msg || '保存失败');
+  const box = document.getElementById('ansMsg');
+  if(!r.ok){ box.textContent = r.msg || '保存失败'; }
+  else if(enable && r.ready === false){
+    box.textContent = r.msg || ('配置已保存，但答题还不可用，缺：' + (r.missing||[]).join('、'));
+  }
+  else if(enable){ box.textContent = '已启用，可以去做测验了'; }
+  else { box.textContent = '已设为只刷视频'; }
   if(r.ok) ansStatus();
 }
 ansStatus();
