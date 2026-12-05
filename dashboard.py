@@ -385,6 +385,7 @@ def api_answer_status():
         "missing": lack,
         "message": why,
         "model": workbuddy_review.MODEL,
+        "free": workbuddy_review.free_state(),
     })
 
 
@@ -782,8 +783,8 @@ SETUP_PAGE = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     装了 CodeBuddy CLI 才能自动做章节测验。<b>没有也能只刷视频</b>，不影响主流程。
   </div>
   <div class="hint" style="color:#8a8676">
-    免费通道还需要两个回调组件（worker 与独立的 Python），<b>公开版不带</b>；
-    只有 CLI 时，答题会显示「缺组件」并自动跳过，不会扣积分。
+    限免检查已内置在本项目里（读 CodeBuddy 的本地产品目录），<b>不需要额外组件</b>。
+    每次请求前都会确认所选型号当下是否免费；确认不了就不发请求，不会扣积分。
   </div>
   <div id="ansState" class="hint" style="color:#1e3a5f">检测中…</div>
   <label class="f">CLI 路径</label>
@@ -808,16 +809,20 @@ async function ansStatus(){
       t = '未检测到 CodeBuddy CLI';
     } else if(!s.ready){
       t = '已检测到 CLI，但答题缺组件：' + (s.missing || []).join('、');
+    } else if(!(s.free && s.free.free)){
+      t = 'CLI 已就绪，但 ' + ((s.free && s.free.reason) || '限免状态无法确认') + ' —— 不会发请求';
     } else if(s.enabled){
-      t = '答题通道可用 · 模型 ' + (s.model || '') + ' · 已启用';
+      t = '答题通道可用 · ' + (s.model || '') + ' 限免中 · 已启用';
     } else {
-      t = '已检测到 CLI，组件齐全，但尚未启用';
+      t = 'CLI 就绪，' + (s.model || '') + ' 限免中，尚未启用';
     }
     if(s.found && s.logged_in === true) t += ' · 有登录凭据';
     if(s.found && s.logged_in === null) t += ' · 登录状态未知';
     const el = document.getElementById('ansState');
     el.textContent = t;
-    el.style.color = (s.ready && s.enabled) ? '#1f7a4d' : '#8a3324';
+    if(s.ready && s.enabled) el.style.color = '#1f7a4d';        // 绿：可用且已启用
+    else if(s.ready) el.style.color = '#1e3a5f';                 // 墨蓝：就绪，未启用
+    else el.style.color = '#8a3324';                             // 红：确实有问题
   }catch(e){}
 }
 async function ansDetect(){

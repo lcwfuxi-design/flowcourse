@@ -13,7 +13,9 @@ import time
 
 
 MODEL = "hy4flash-free"  # 默认值；_setting 定义后会按配置覆盖
-MODEL_IDS = {MODEL, "hy4-flash-free", "hy4-flash"}
+MODEL_IDS = {MODEL}
+if MODEL == "hy4flash-free":
+    MODEL_IDS |= {"hy4-flash-free", "hy4-flash"}
 CREDIT_FIELDS = {"credit", "credits", "creditCost", "creditsCost"}
 MODEL_FIELDS = {"requestModelId", "responseModelId", "model"}
 def _setting(key, default=""):
@@ -74,12 +76,8 @@ def missing_parts():
     lack = []
     if not CLI or not CLI.exists():
         lack.append("workbuddy_cli（codebuddy 可执行文件）")
-    if not NODE.exists():
-        lack.append("node.exe")
-    if not WORKER or not WORKER.exists():
-        lack.append("workbuddy_worker（免费通道回调脚本，公开版不含）")
-    if not PYTHON or not PYTHON.exists():
-        lack.append("workbuddy_python（运行上面脚本的 Python）")
+    if CLI and CLI.suffix.lower() not in (".exe",) and not NODE.exists():
+        lack.append("node.exe（当前 CLI 是脚本形式，需要 Node 运行）")
     return lack
 
 
@@ -120,10 +118,21 @@ def _block_message():
     return ""
 
 
-def _check_free(env):
-    promotion = subprocess.run([str(PYTHON), str(WORKER), "--check-free"],
-                               capture_output=True, timeout=15, env=env)
-    return promotion.returncode == 0
+def _check_free(model=None):
+    """确认所选型号当下是否限免。
+
+    以前靠外部 worker 脚本（还写死了别人的机器路径），现在用项目自带的
+    api/free_check.py，读本机 CodeBuddy 的产品目录缓存即可，零额外依赖。
+    传 model 进来，保证"预检的型号"和"实际请求的型号"是同一个。
+    """
+    from api import free_check
+    ok, _reason = free_check.check(model or MODEL)
+    return ok
+
+
+def free_state(model=None):
+    from api import free_check
+    return free_check.snapshot(model or MODEL)
 
 
 ENV_NAMES = {
@@ -234,19 +243,28 @@ def _ask_workbuddy(question, system_prompt=None, enable_search=True):
     blocked = _block_message()
     if blocked:
         raise StopReview(blocked)
-    if not all(path.is_file() for path in (NODE, CLI, WORKER, PYTHON)):
-        raise StopReview("找不到本机 WorkBuddy CLI 或限免检查组件。")
+    if not CLI or not CLI.is_file():
+        raise StopReview("找不到本机 CodeBuddy CLI，请先安装并登录。")
     env = {key: value for key, value in os.environ.items() if key.upper() in ENV_NAMES}
     env.update(CODEBUDDY_SKIP_GIT_BASH_CHECK="1", CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS="1",
                CODEBUDDY_DISABLE_CRON="1")
     try:
-        if not _check_free(env):
-            raise StopReview("当前型号的限免状态无法确认，未发送请求。")
+        if not _check_free(MODEL):
+            raise StopReview(f"{MODEL} 的限免状态无法确认，未发送请求。")
         with tempfile.TemporaryDirectory(prefix="chaoxing-workbuddy-") as directory:
             config = Path(directory) / "mcp.json"
             config.write_text('{"mcpServers":{}}', encoding="utf-8")
-            args = [
-                str(NODE), str(CLI), "-p", "--model", MODEL,
+            # 按文件类型决定怎么起：exe 直接跑；cmd/bat 交给命令行解释器；
+            # 其余（.js/.mjs 等脚本）才用 node。用 node 去跑 .cmd 会直接失败。
+            suffix = CLI.suffix.lower()
+            if suffix == ".exe":
+                head = [str(CLI)]
+            elif suffix in (".cmd", ".bat"):
+                head = [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(CLI)]
+            else:
+                head = [str(NODE), str(CLI)]
+            args = head + [
+                "-p", "--model", MODEL,
                 # 开启 WebSearch 后模型会自行判断要不要搜：确定的题目直接答，不确定的才联网。
                 # 实测两种情况下回执 rawUsage.credit 都是 0，限免减免原价，不产生费用。
                 "--tools", "WebSearch" if enable_search else "",
