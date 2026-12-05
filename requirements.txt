@@ -1,0 +1,20 @@
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+flask>=3.0
+loguru>=0.7
+playwright>=1.40
+httpx>=0.27
+pydantic>=2.6
+pycryptodome>=3.20
+
+# 上游源码直接 import、缺了会启动报错的
+openai>=1.30
+pyaes>=1.6
+fonttools>=4.50
+tenacity>=8.2
+tqdm>=4.66
+typing_extensions>=4.9
+urllib3>=2.0
+ddddocr>=1.4.11
+celery>=5.3

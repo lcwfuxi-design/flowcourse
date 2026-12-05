@@ -1,0 +1,31 @@
+# 运行态 / 个人数据，绝不入库
+.venv/
+__pycache__/
+*.pyc
+
+# 登录态与账号
+cookies.txt
+config.ini
+config*.ini
+!config.example.ini
+totals.json
+totals.json.bak
+totals.json.*
+*.bak
+
+# 运行日志
+*.log
+*.out
+*.pid
+list_*.txt
+cache.json
+answers.json
+
+# 报告与个人资料
+交接*.md
+报告/
+docs/私有/
+
+# 系统
+.DS_Store
+Thumbs.db
