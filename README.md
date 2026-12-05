@@ -2,9 +2,9 @@
 
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Version](https://img.shields.io/badge/version-1.1.8-green)
+![Version](https://img.shields.io/badge/version-1.1.9-green)
 
-`v1.1.8 · 2026-12-05`
+`v1.1.9 · 2026-12-05`
 
 **Flow for course** — 超星学习通课程自动化：真播视频、自动答题、断点续跑，带一个能看清进度和剩余时间的控制台。
 
@@ -99,13 +99,13 @@ main.py                答题主流程
 1. 检查 Python（没有会提示下载地址）
 2. 创建 `.venv` 独立环境
 3. 安装依赖（首次 1–3 分钟）
-4. 检查 Chrome（没有会自动下载）
-5. 打开控制台 `http://127.0.0.1:8766`
+4. 准备控制台，无需另装 Chrome
+5. 确认本次服务已就绪后，用系统默认浏览器打开控制台 `http://127.0.0.1:8766`
 
 首次打开是登录页：填学习通账号密码 → 勾选课程 → 等它读完任务点总数，之后就进看板。
 看板上有「刷视频」「做测验」两个开关，各自独立。
 
-关掉命令行窗口即停止。
+关掉命令行窗口即停止。如果系统浏览器未自动打开，可以复制窗口里打印的地址。需要浏览器依赖时，按安装文档单独处理。
 
 ### 交给 agent / 脚本安装
 

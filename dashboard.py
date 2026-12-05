@@ -541,6 +541,7 @@ def api_health():
         return jsonify({
             "ok": True,
             "version": version,
+            "runtime": {"pid": os.getpid()},
             "configured": is_configured(),
             "courses_ready": bool(STATE.get("courses")) and not [
                 c for c in (STATE.get("courses") or []) if c.get("error")],
@@ -971,23 +972,37 @@ def index():
 PORT = int(os.environ.get("FLOWCOURSE_PORT", "8766"))
 
 
-def _open_browser_when_ready(url=None, timeout=40):
-    """等端口真的能连上再开浏览器。
-
-    启动脚本原先先开浏览器、再起服务，首次打开常常是"无法访问"，得手动刷新。
-    改成由服务自己在监听成功后打开，命中率高得多。
-    """
-    import socket
+def _open_browser_when_ready(port, timeout=40):
+    """只在本次控制台的健康接口就绪后打开浏览器。"""
+    from http.client import HTTPConnection, HTTPException
     import webbrowser
-    url = url or ("http://127.0.0.1:%d" % PORT)
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+
+    url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        connection = HTTPConnection("127.0.0.1", port, timeout=0.6)
         try:
-            with socket.create_connection(("127.0.0.1", PORT), timeout=0.6):
-                webbrowser.open(url)
-                return True
-        except OSError:
-            time.sleep(0.4)
+            connection.request("GET", "/api/health")
+            response = connection.getresponse()
+            if response.status == 200:
+                state = json.loads(response.read())
+                if state.get("ok") is True and state.get("runtime", {}).get("pid") == os.getpid():
+                    break
+        except (OSError, HTTPException, ValueError, AttributeError):
+            pass
+        finally:
+            connection.close()
+        time.sleep(0.4)
+    else:
+        print(f"自动打开浏览器超时，可手动访问 {url}")
+        return False
+
+    try:
+        if webbrowser.open(url):
+            return True
+    except (OSError, webbrowser.Error):
+        pass
+    print(f"无法自动打开浏览器，可手动访问 {url}")
     return False
 
 
@@ -1009,9 +1024,21 @@ def _write_pid():
 
 
 if __name__ == "__main__":
-    _write_pid()
-    threading.Thread(target=refresh_loop, daemon=True).start()
-    if os.environ.get("FLOWCOURSE_OPEN_BROWSER") == "1":
-        threading.Thread(target=_open_browser_when_ready, daemon=True).start()
-    print("控制台 http://127.0.0.1:%d" % PORT)
-    app.run(host="127.0.0.1", port=PORT, threaded=True, debug=False)
+    from werkzeug.serving import make_server
+
+    with make_server("127.0.0.1", PORT, app, threaded=True) as server:
+        _write_pid()
+        threading.Thread(target=refresh_loop, daemon=True).start()
+        if os.environ.get("FLOWCOURSE_OPEN_BROWSER") == "1":
+            threading.Thread(target=_open_browser_when_ready, args=(server.port,), daemon=True).start()
+        print("控制台 http://127.0.0.1:%d" % server.port)
+        try:
+            server.serve_forever()
+        finally:
+            try:
+                with open(PID_FILE, encoding="ascii") as fh:
+                    pid = fh.read().strip()
+                if pid == str(os.getpid()):
+                    os.unlink(PID_FILE)
+            except OSError:
+                pass
