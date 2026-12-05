@@ -969,9 +969,6 @@ def index():
 
 
 
-PORT = int(os.environ.get("FLOWCOURSE_PORT", "8766"))
-
-
 def _open_browser_when_ready(port, timeout=40):
     """只在本次控制台的健康接口就绪后打开浏览器。"""
     from http.client import HTTPConnection, HTTPException
@@ -1026,7 +1023,20 @@ def _write_pid():
 if __name__ == "__main__":
     from werkzeug.serving import make_server
 
-    with make_server("127.0.0.1", PORT, app, threaded=True) as server:
+    try:
+        port = int(os.environ.get("FLOWCOURSE_PORT", "8766"))
+        if not 0 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        raise SystemExit("FLOWCOURSE_PORT 必须是 0 到 65535 之间的整数。") from None
+
+    try:
+        server = make_server("127.0.0.1", port, app, threaded=True)
+    except SystemExit:
+        print(f"无法监听 127.0.0.1:{port}。请检查端口占用，或设置 FLOWCOURSE_PORT 后重试。")
+        raise
+
+    with server:
         _write_pid()
         threading.Thread(target=refresh_loop, daemon=True).start()
         if os.environ.get("FLOWCOURSE_OPEN_BROWSER") == "1":
