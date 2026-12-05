@@ -1,5 +1,9 @@
+from contextlib import redirect_stderr
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
 import json
 import os
+import socket
 import unittest
 from unittest.mock import Mock, patch
 
@@ -38,6 +42,23 @@ class DashboardStartupTests(unittest.TestCase):
             connection.return_value.getresponse.return_value = self.health_response(os.getpid())
             self.assertFalse(dashboard._open_browser_when_ready(8842))
         self.assertIn("http://127.0.0.1:8842", output.call_args.args[0])
+
+
+    def test_reject_port_used_by_an_ordinary_http_server(self):
+        with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as existing:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                dashboard.DashboardServer("127.0.0.1", existing.server_port, dashboard.app)
+            self.assertEqual(existing.socket.getsockname()[1], existing.server_port)
+
+    def test_server_uses_exclusive_binding_on_windows(self):
+        with dashboard.DashboardServer("127.0.0.1", 0, dashboard.app) as server:
+            self.assertGreater(server.server_port, 0)
+            if os.name == "nt":
+                self.assertEqual(
+                    server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE),
+                    1,
+                )
+                self.assertEqual(server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR), 0)
 
 
 if __name__ == "__main__":

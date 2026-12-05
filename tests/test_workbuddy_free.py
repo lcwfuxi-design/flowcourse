@@ -40,6 +40,8 @@ class FreeCatalogueTests(unittest.TestCase):
             "models": [self.model] if models is None else models,
             "modelPromotions": [self.promotion] if promotions is None else promotions,
         }), encoding="utf-8")
+        modified = (self.now - timedelta(seconds=2)).timestamp()
+        os.utime(output, (modified, modified))
         return output
 
     def test_only_selected_model_with_active_free_promotion(self):
@@ -52,11 +54,17 @@ class FreeCatalogueTests(unittest.TestCase):
 
     def test_stale_or_future_cache_does_not_allow_request(self):
         self.catalogue()
-        for offset in (timedelta(days=-45), timedelta(days=1)):
+        for offset in (timedelta(days=-45), timedelta(seconds=2), timedelta(days=1)):
             with self.subTest(offset=offset):
                 date = (self.now + offset).timestamp()
                 os.utime(self.path, (date, date))
                 self.assertFalse(free_check.check("example-free")[0])
+
+    def test_small_file_clock_skew_does_not_reject_fresh_cache(self):
+        self.catalogue()
+        modified = (self.now + timedelta(milliseconds=500)).timestamp()
+        os.utime(self.path, (modified, modified))
+        self.assertEqual(free_check._fresh_catalogue(self.now), self.path)
 
     def test_malformed_values_fail_closed(self):
         for credits in (False, {}, [], "x1.00"):
@@ -94,6 +102,8 @@ class FreeCatalogueTests(unittest.TestCase):
         os.utime(self.path, (older, older))
         newest = self.cache / "acc-product-config-new.json"
         newest.write_text("{", encoding="utf-8")
+        modified = self.now.timestamp()
+        os.utime(newest, (modified, modified))
         self.assertFalse(free_check.check("example-free")[0])
 
 

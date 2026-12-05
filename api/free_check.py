@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 MAX_CACHE_AGE = timedelta(hours=24)
+FILE_CLOCK_TOLERANCE = timedelta(seconds=1)
 FREE_PRICE_MARKS = {"x0.00", "0.00", "0"}
 
 
@@ -36,7 +37,7 @@ def _fresh_catalogue(now: datetime) -> Path:
     if sum(mtime == modified for _, mtime in catalogues) > 1:
         raise ValueError("无法区分最新的 CodeBuddy 产品目录，请刷新当前 CLI 的模型列表")
     age = now.timestamp() - modified
-    if not 0 <= age < MAX_CACHE_AGE.total_seconds():
+    if not -FILE_CLOCK_TOLERANCE.total_seconds() <= age < MAX_CACHE_AGE.total_seconds():
         raise ValueError("CodeBuddy 产品目录缓存过旧或时间异常，请在 CLI 刷新后重试")
     return path
 

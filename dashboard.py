@@ -9,6 +9,7 @@ import configparser
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ import time
 from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
+from werkzeug.serving import ThreadedWSGIServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -1020,9 +1022,17 @@ def _write_pid():
         pass
 
 
-if __name__ == "__main__":
-    from werkzeug.serving import make_server
+class DashboardServer(ThreadedWSGIServer):
+    def server_bind(self):
+        if os.name == "nt":
+            # Windows address reuse can let a second listener bind an occupied port.
+            self.allow_reuse_address = False
+            self.allow_reuse_port = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
+
+if __name__ == "__main__":
     try:
         port = int(os.environ.get("FLOWCOURSE_PORT", "8766"))
         if not 0 <= port <= 65535:
@@ -1031,7 +1041,7 @@ if __name__ == "__main__":
         raise SystemExit("FLOWCOURSE_PORT 必须是 0 到 65535 之间的整数。") from None
 
     try:
-        server = make_server("127.0.0.1", port, app, threaded=True)
+        server = DashboardServer("127.0.0.1", port, app)
     except SystemExit:
         print(f"无法监听 127.0.0.1:{port}。请检查端口占用，或设置 FLOWCOURSE_PORT 后重试。")
         raise
