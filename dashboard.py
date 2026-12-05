@@ -656,8 +656,8 @@ DASHBOARD = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   <span class="note" id="qhint"></span>
 </div>
 <div class="overview">
-  <div class="ov"><div class="k">待办任务点</div><div class="v"><span id="pending">—</span><span class="u">项</span></div></div>
-  <div class="ov"><div class="k">剩余播放时长</div><div class="v"><span id="hours">—</span><span class="u" id="hoursu">小时</span></div></div>
+  <div class="ov"><div class="k">待办任务点</div><div class="v"><span id="pending">—</span><span class="u" id="pendingu"></span></div></div>
+  <div class="ov"><div class="k">剩余播放时长</div><div class="v"><span id="hours">—</span><span class="u" id="hoursu"></span></div></div>
   <div class="ov"><div class="k">预计完成</div><div class="v" id="eta">—</div></div>
 </div>
 <div class="grid" id="cards"></div>
@@ -665,32 +665,73 @@ DASHBOARD = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <button onclick="tick()">刷新</button></footer>
 </div>
 <script>
-const fmt = s => { if(!s) return '0 分钟'; const m=Math.round(s/60);
+const fmt = s => { const m=Math.round(s/60);
   return m>=60 ? (Math.floor(m/60)+' 小时 '+(m%60)+' 分') : (m+' 分钟'); };
-async function tick(){
-  const d = await (await fetch('/api/summary')).json();
-  document.getElementById('now').textContent = d.now;
-  document.getElementById('upd').textContent = d.updated || '扫描中…';
-  document.getElementById('err').textContent = d.error ? ('⚠ '+d.error) : '';
-  document.getElementById('pending').textContent = d.sum_pending;
-  const h = d.sum_seconds/3600;
-  document.getElementById('hours').textContent = h>=1 ? h.toFixed(1) : (d.sum_seconds/60).toFixed(0);
-  document.getElementById('hoursu').textContent = h>=1 ? '小时' : '分钟';
-  document.getElementById('eta').textContent = d.eta || (d.sum_pending? '计算中' : '已完成');
-  document.getElementById('cards').innerHTML = d.courses.map(c=>{
-    if(c.error) return `<div class="card"><h2>${c.name}</h2><div class="chap">${c.error}</div></div>`;
-    const p=c.pct==null?0:c.pct, isDone=c.pending===0;
-    const pl = d.playing && d.playing.chapter && d.playing.dur ? d.playing : null;
-    const chap = isDone ? '<span class="tag">已完成</span>' : (pl ? '正在播：'+pl.chapter : '排队中');
-    const bar = (!isDone && pl) ? `<div class="bar"><i style="width:${Math.round(pl.cur*100/pl.dur)}%"></i></div>
-      <div class="row"><span>本视频</span><b>${Math.round(pl.cur*100/pl.dur)}%</b></div>` : '';
-    return `<div class="card"><div class="ring" style="--p:${p}"><i>${p==null?'—':p+'%'}</i></div>
-      <h2>${c.name}</h2><div class="chap">${chap}</div>${bar}
-      <div class="row"><span>任务点</span><b>${c.done} / ${c.total||'—'}</b></div>
+const isCount = value => Number.isInteger(value) && value >= 0;
+const isSeconds = value => Number.isFinite(value) && value >= 0;
+const countText = value => isCount(value) ? value : '—';
+const escapeText = value => String(value ?? '').replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[ch]);
+
+function paintProgress(d){
+  const courses = Array.isArray(d.courses) ? d.courses : [];
+  const failed = Array.isArray(d.courses_failed) ? d.courses_failed : [];
+  const scanFailed = Boolean(d.error) || failed.length > 0 || courses.some(c => c?.error);
+  const ready = !scanFailed && d.courses_ready === true && courses.length > 0 &&
+    courses.every(c => isCount(c?.pending)) && isCount(d.sum_pending);
+  const secondsKnown = ready && isSeconds(d.sum_seconds);
+  document.getElementById('now').textContent = d.now || '--:--:--';
+  document.getElementById('upd').textContent = d.updated || (scanFailed ? '—' : '扫描中…');
+  document.getElementById('err').textContent = d.error ? ('⚠ '+d.error)
+    : (failed.length ? '⚠ 扫描失败：'+failed.join('、') : '');
+  document.getElementById('pending').textContent = ready ? d.sum_pending : '—';
+  document.getElementById('pendingu').textContent = ready ? '项' : '';
+  const h = secondsKnown ? d.sum_seconds/3600 : 0;
+  document.getElementById('hours').textContent = secondsKnown
+    ? (h>=1 ? h.toFixed(1) : (d.sum_seconds/60).toFixed(0)) : '—';
+  document.getElementById('hoursu').textContent = secondsKnown ? (h>=1 ? '小时' : '分钟') : '';
+  const eta = document.getElementById('eta');
+  if(scanFailed) eta.textContent = '扫描失败';
+  else if(!ready) eta.textContent = d.courses_ready === true ? '进度待核实' : '正在扫描';
+  else eta.textContent = d.sum_pending === 0 ? '已完成' : (d.eta || '计算中');
+
+  document.getElementById('cards').innerHTML = courses.filter(Boolean).map(c=>{
+    const name = escapeText(c.name || c.id || '课程');
+    if(c.error || d.error || !isCount(c.pending)){
+      const msg = c.error ? '扫描失败：'+escapeText(c.error) : '进度待核实';
+      return `<div class="card"><h2>${name}</h2><div class="chap">${msg}</div></div>`;
+    }
+    const p = Number.isFinite(c.pct) ? Math.min(100, Math.max(0, c.pct)) : null;
+    const isDone = c.pending === 0;
+    const pl = d.playing && d.playing.chapter && isSeconds(d.playing.cur) && isSeconds(d.playing.dur) && d.playing.dur > 0
+      ? d.playing : null;
+    const chap = isDone ? '<span class="tag">已完成</span>' : (pl ? '正在播：'+escapeText(pl.chapter) : '排队中');
+    const percent = pl ? Math.min(100, Math.round(pl.cur*100/pl.dur)) : 0;
+    const bar = (!isDone && pl) ? `<div class="bar"><i style="width:${percent}%"></i></div>
+      <div class="row"><span>本视频</span><b>${percent}%</b></div>` : '';
+    return `<div class="card"><div class="ring" style="--p:${p ?? 0}"><i>${p==null?'—':p+'%'}</i></div>
+      <h2>${name}</h2><div class="chap">${chap}</div>${bar}
+      <div class="row"><span>任务点</span><b>${countText(c.done)} / ${countText(c.total)}</b></div>
       <div class="row"><span>待办</span><b>${c.pending}</b></div>
-      <div class="row"><span>其中视频 / 测验</span><b>${c.pending_video} / ${c.pending_work}</b></div>
-      <div class="row"><span>剩余时长</span><b>${fmt(c.remain_seconds)}</b></div></div>`;
+      <div class="row"><span>其中视频 / 测验</span><b>${countText(c.pending_video)} / ${countText(c.pending_work)}</b></div>
+      <div class="row"><span>剩余时长</span><b>${isSeconds(c.remain_seconds) ? fmt(c.remain_seconds) : '—'}</b></div></div>`;
   }).join('');
+}
+
+let latestTick = 0;
+async function tick(){
+  const current = ++latestTick;
+  let d;
+  try{
+    const response = await fetch('/api/summary');
+    if(!response.ok) throw new Error('summary request failed');
+    d = await response.json();
+    if(!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('invalid summary');
+  }catch(e){
+    if(current === latestTick) paintProgress({error:'读取课程进度失败，请刷新重试'});
+    return;
+  }
+  if(current !== latestTick) return;
+  paintProgress(d);
   paintRun(d);
 }
 async function reset(){ if(!confirm('清空已选课程，重新登录选课？')) return;
