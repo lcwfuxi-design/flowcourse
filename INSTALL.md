@@ -246,6 +246,8 @@ curl -s --max-time 3 -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8766/api/
 | `configured: false` 一直不变 | 还没选课 | 执行第 6 步；已完成选课则是 `totals.json` 没写成 |
 | `courses_failed` 非空 | 账号未加入该课 / 扫描失败 | 看 `service.log`，核对课程 ID |
 | `courses_ready: false` 超过 3 分钟 | 扫描失败或未登录 | 看 `service.log`；确认凭据有效 |
+| CodeBuddy 显示限免状态无法确认 | 缓存缺失、超过 24 小时或活动已到期 | 打开当前账户的 CodeBuddy CLI 检查模型。等待 CLI 刷新目录后重新检测 |
+| 已检测到两套 CodeBuddy 产品目录 | 两个默认配置目录都留有缓存 | 将 `CODEBUDDY_CONFIG_DIR` 设置为当前 CLI 使用的目录，再启动控制台 |
 | `kill` 后服务仍在 | 杀的是桩 PID | 按 `runtime.pid` 停，或 `taskkill /T` |
 | 登录返回 `captcha: true` | 触发验证码 | 改用 Cookie（第 4 步 B） |
 | 刷课一启动就退出 | 没有可用浏览器 | 装 Chrome/Edge，或 `playwright install chromium` |

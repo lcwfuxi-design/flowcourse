@@ -2,9 +2,9 @@
 
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Version](https://img.shields.io/badge/version-1.1.6-green)
+![Version](https://img.shields.io/badge/version-1.1.7-green)
 
-`v1.1.6 · 2026-12-05`
+`v1.1.7 · 2026-12-05`
 
 **Flow for course** — 超星学习通课程自动化：真播视频、自动答题、断点续跑，带一个能看清进度和剩余时间的控制台。
 
@@ -65,18 +65,15 @@
 
 ![进度看板](docs/screenshot-dashboard.png)
 
-## 答题为什么能免费
+## CodeBuddy 限免模式
 
-答题通道可选。默认支持本机 **CodeBuddy CLI** 的限免模型：
-每次请求校验回执里 `credit == 0`，不产生费用；未配置 CLI 时会自动跳过测验，只刷视频。
+可选通道使用本机 CodeBuddy CLI。模型 ID 由 `[tiku]` 的 `workbuddy_model` 指定，留空使用 `hy4flash-free`。更换模型后，预检、请求和回执使用同一个模型。
 
-> **限免检查是内置的**：`api/free_check.py` 读 CodeBuddy 本地留下的产品目录缓存，
-> 确认所选型号当下是否「标价 0 + 0 折活动生效」。确认不了就**不发请求**，不会扣积分。
-> 除 CLI 外不需要任何额外组件。
+预检要求当前配置目录内的缓存未满 24 小时，所选模型显示零标价，并有生效的零折扣活动。两套默认配置目录都有缓存时，可通过 `CODEBUDDY_CONFIG_DIR` 指明当前 CLI 使用的配置目录。缓存无法确认时暂停通道，界面会说明原因。CLI 自带的 Node 或安装环境以官方安装说明为准，项目无需外部 worker。
 
+24 小时是 FlowCourse 自设的缓存有效期上限，非 CodeBuddy 官方的价格或限免承诺。产品目录是请求前的筛查依据，实际积分以服务端回执为准。回执缺失、型号不符或积分非零时暂停后续请求。该通道没有积分模式。
 
-
-也可以用别的题库（言溪、GO题、OpenAI 兼容接口等），改 `config.ini` 的 `provider` 即可。
+也可以在 `config.ini` 中自行配置其他题库。它们的费用和规则各自独立。
 
 ---
 
@@ -113,6 +110,10 @@ main.py                答题主流程
 ### 交给 agent / 脚本安装
 
 用 [INSTALL.md](INSTALL.md)：全流程非交互，含就绪探测、健康检查、接口选课与验收清单。
+
+### 从源码生成发布包
+
+在 Git 工作目录执行 `python tools/build_release.py <输出目录>`。脚本按 Git 已跟踪文件打包，遇到运行文件或已有同名 ZIP 时中止。
 
 ### 手动方式
 

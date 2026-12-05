@@ -369,78 +369,69 @@ def _looks_logged_in():
 
 @app.route("/api/answer/status")
 def api_answer_status():
+    from api import workbuddy_review
+
     cfg = read_config()
     provider = (cfg["tiku"].get("provider", "") if cfg.has_section("tiku") else "").strip()
     cli = _find_cli()
-    from api import workbuddy_review
-    lack = workbuddy_review.missing_parts()
-    ready, why = workbuddy_review.available()
+    lack, current = workbuddy_review.readiness(cli or None)
+    requested = any(part.strip().lower() == "workbuddy" for part in provider.split(","))
     return jsonify({
         "found": bool(cli),
         "path": cli or "",
-        "enabled": "workbuddy" in provider.lower(),
+        "enabled": requested and current["free"],
         "provider": provider,
         "logged_in": _looks_logged_in(),
-        "ready": ready,
+        "ready": current["free"],
         "missing": lack,
-        "message": why,
-        "model": workbuddy_review.MODEL,
-        "free": workbuddy_review.free_state(),
+        "message": "" if current["free"] else current["reason"],
+        "model": current["model"],
+        "free": current,
     })
 
 
 @app.route("/api/answer/save", methods=["POST"])
 def api_answer_save():
-    body = request.get_json(silent=True) or {}
-    path = (body.get("path") or "").strip().strip('"')
-    enable = bool(body.get("enable"))
+    from api import workbuddy_review
 
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or type(body.get("enable")) is not bool:
+        return jsonify({"ok": False, "msg": "启用设置格式错误"}), 400
+    path = body.get("path", "")
+    if not isinstance(path, str):
+        return jsonify({"ok": False, "msg": "CLI 路径格式错误"}), 400
+    path = path.strip().strip('"')
+    enable = body["enable"]
     if enable:
-        if not path:
-            path = _find_cli()
-        if not path:
-            return jsonify({"ok": False, "msg": "没找到 codebuddy，请手动填路径，或选择「跳过」"})
-        if not os.path.exists(path):
-            return jsonify({"ok": False, "msg": "这个路径不存在：%s" % path})
+        path = path or _find_cli()
+        if not path or not os.path.isfile(path):
+            return jsonify({"ok": False, "msg": "找不到有效的 CodeBuddy CLI 文件"})
+
+    lack, current = workbuddy_review.readiness(path or None)
+    ready = current["free"]
 
     cfg = read_config()
     if not cfg.has_section("tiku"):
         cfg.add_section("tiku")
-
     if enable:
         cfg["tiku"]["workbuddy_cli"] = path
-        provider = (cfg["tiku"].get("provider") or "").strip()
-        # 模板里的 TikuYanxi 是占位值（要买 key），不算用户的选择，直接换掉
-        parts = [] if provider in ("", "TikuYanxi") else [
-            x.strip() for x in provider.split(",") if x.strip()]
-        if "WorkBuddy" not in parts:
-            parts.append("WorkBuddy")
-        if "TikuLocal" not in parts:
-            parts.insert(0, "TikuLocal")
-        cfg["tiku"]["provider"] = ",".join(parts)
+        if ready:
+            cfg["tiku"]["provider"] = "TikuLocal,WorkBuddy"
     else:
         cfg["tiku"]["provider"] = "TikuLocal"
 
     with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
         cfg.write(fh)
 
-    from api import workbuddy_review
-    workbuddy_review.refresh()
-    lack = workbuddy_review.missing_parts()
-    ready, why = workbuddy_review.available()
-
-    if enable and not ready:
-        return jsonify({
-            "ok": True,
-            "enabled": False,
-            "saved": True,
-            "ready": False,
-            "missing": lack,
-            "msg": "配置已保存，但答题仍不可用，缺：" + "、".join(lack),
-        })
-
-    return jsonify({"ok": True, "enabled": enable, "saved": True,
-                    "ready": ready, "missing": lack, "path": path})
+    return jsonify({
+        "ok": True,
+        "enabled": enable and ready,
+        "saved": True,
+        "ready": ready,
+        "missing": lack,
+        "path": path,
+        "msg": "路径已保存，通道暂不可用：" + current["reason"] if enable and not ready else "",
+    })
 
 
 @app.route("/api/answer/login", methods=["POST"])
@@ -807,8 +798,8 @@ async function ansStatus(){
     let t;
     if(!s.found){
       t = '未检测到 CodeBuddy CLI';
-    } else if(!s.ready){
-      t = '已检测到 CLI，但答题缺组件：' + (s.missing || []).join('、');
+    } else if((s.missing || []).length){
+      t = '已检测到 CLI，但答题缺组件：' + s.missing.join('、');
     } else if(!(s.free && s.free.free)){
       t = 'CLI 已就绪，但 ' + ((s.free && s.free.reason) || '限免状态无法确认') + ' —— 不会发请求';
     } else if(s.enabled){
@@ -823,13 +814,14 @@ async function ansStatus(){
     if(s.ready && s.enabled) el.style.color = '#1f7a4d';        // 绿：可用且已启用
     else if(s.ready) el.style.color = '#1e3a5f';                 // 墨蓝：就绪，未启用
     else el.style.color = '#8a3324';                             // 红：确实有问题
-  }catch(e){}
+    return s;
+  }catch(e){ return null; }
 }
 async function ansDetect(){
   document.getElementById('ansMsg').textContent = '检测中…';
-  await ansStatus();
-  const found = document.getElementById('ansState').textContent.indexOf('已检测到') === 0;
-  document.getElementById('ansMsg').textContent = found ? '' : '没找到，请手动填路径';
+  const status = await ansStatus();
+  document.getElementById('ansMsg').textContent = !status ? '检测失败，请重试'
+    : (status.found ? '' : '没找到，请手动填路径');
 }
 async function ansLogin(){
   const path = document.getElementById('ansPath').value.trim();

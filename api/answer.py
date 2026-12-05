@@ -2134,10 +2134,10 @@ def _coerce_answer(ans, q_type):
 
 
 class TikuWorkBuddy(Tiku):
-    """走本机 CodeBuddy CLI 的限免型号 hy4flash-free，回执校验为 0 积分。
+    """走本机 CodeBuddy CLI，使用已选模型和零积分回执校验。
 
     与 AI 类不同，这里每次起一个 CLI 子进程（约 5 秒），且全局串行，
-    适合作题库未命中时的兜底，不产生费用。
+    按项目的限免规则仅接受可核对的零积分回执。
     """
 
     SYSTEM_PROMPTS = {
@@ -2162,7 +2162,7 @@ class TikuWorkBuddy(Tiku):
     def _init_tiku(self):
         conf = self._conf or {}
         self.search_enabled = str(conf.get('workbuddy_search', 'true')).strip().lower() in ('true', '1', 'yes', 'on')
-        logger.info('WorkBuddy 限免通道已启用（hy4flash-free，0 积分，串行，联网搜索={}）',
+        logger.info('WorkBuddy 限免通道已配置（串行，联网搜索={}）',
                     '开' if self.search_enabled else '关')
 
     def _query(self, q_info: dict = None):
