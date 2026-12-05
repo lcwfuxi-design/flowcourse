@@ -1,5 +1,9 @@
 # FlowCourse
 
+![License](https://img.shields.io/badge/license-GPLv3-blue)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![Version](https://img.shields.io/badge/version-1.1.4-green)
+
 `v1.1.4 · 2026-12-05`
 
 **Flow for course** — 超星学习通课程自动化：真播视频、自动答题、断点续跑，带一个能看清进度和剩余时间的控制台。
@@ -184,3 +188,7 @@ cover_rate = 0.9       # 题库覆盖率低于此值不提交
 原版权归上游作者所有，修改部分版权归本项目作者所有。
 
 使用需自行承担合规责任。
+
+---
+
+如果这个项目帮你省了时间，点个 **Star**，让更多人找到它。
